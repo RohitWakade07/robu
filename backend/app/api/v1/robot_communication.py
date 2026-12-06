@@ -1,13 +1,22 @@
+import base64
+import io
 import os
 import json
 import uuid
-from typing import Dict, List, Optional, Any
+from zipfile import ZIP_DEFLATED, ZipFile
+from typing import Annotated, Dict, List, Optional, Any
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 import httpx
+from pydantic import BaseModel, Field, FiniteFloat
+
+from app.core.deps import require_roles
+from app.core.enums import UserRole
+from app.models.user import User
 
 from app.db.session import get_db
 from app.models.task import RobotTask, RobotEvent, TaskExecutionHistory
@@ -66,6 +75,106 @@ async def proxy_ros_request(method: str, endpoint: str, payload: Optional[Dict[s
         except httpx.RequestError as exc:
             # Fallback for offline ROS Bridge in simulation mode
             return {"status": "simulated_offline", "detail": f"ROS Bridge unreachable at {url}: {exc}"}
+
+
+class NavigationPose(BaseModel):
+    x: FiniteFloat
+    y: FiniteFloat
+    yaw: FiniteFloat = 0
+
+
+class WaypointCommand(BaseModel):
+    frame: str = Field(min_length=1)
+    waypoints: list[NavigationPose] = Field(min_length=1, max_length=100)
+
+
+NavigationUser = Annotated[
+    User, Depends(require_roles(UserRole.ADMINISTRATOR, UserRole.WAREHOUSE_OPERATOR))
+]
+
+
+async def navigation_request(
+    method: str, operation: str, payload: BaseModel | None = None,
+    headers: dict[str, str] | None = None,
+):
+    url = f"{ROS_BRIDGE_URL}/api/v1/robot-communication/navigation/{operation}"
+    async with httpx.AsyncClient(timeout=6.0) as client:
+        try:
+            response = await client.request(
+                method, url, headers=headers, json=payload.model_dump() if payload else None)
+        except httpx.RequestError as exc:
+            raise HTTPException(503, "ROS navigation bridge is unreachable") from exc
+    if response.status_code >= 400:
+        try:
+            detail = response.json().get("detail")
+        except ValueError:
+            detail = None
+        raise HTTPException(response.status_code, detail or "ROS navigation request failed")
+    return response.json()
+
+
+@router.get("/navigation/map")
+async def navigation_map(_: NavigationUser):
+    return await navigation_request("GET", "map")
+
+
+@router.get("/navigation/map/export", response_class=Response)
+async def export_navigation_map(_: NavigationUser):
+    snapshot = await navigation_request("GET", "map")
+    grid = snapshot.get("map")
+    if grid is None:
+        raise HTTPException(503, "Waiting for a ROS occupancy grid")
+
+    width, height = grid["width"], grid["height"]
+    try:
+        cells = base64.b64decode(grid["cells"], validate=True)
+    except ValueError as exc:
+        raise HTTPException(502, "ROS bridge returned invalid occupancy cells") from exc
+    if width <= 0 or height <= 0 or len(cells) != width * height:
+        raise HTTPException(502, "ROS bridge returned an invalid occupancy grid")
+
+    # PGM starts at the top left. ROS occupancy grids start at the bottom left.
+    # Mid-gray stays unknown when Nav2 reloads the trinary map.
+    shades = bytes(254 if value <= 25 else 0 if 65 <= value <= 100 else 127
+                   for value in range(256))
+    pixels = cells.translate(shades)
+    image = f"P5\n{width} {height}\n255\n".encode() + b"".join(
+        pixels[row:row + width] for row in range(len(pixels) - width, -1, -width)
+    )
+    origin = grid["origin"]
+    metadata = (
+        f'image: warehouse.pgm\nmode: trinary\nresolution: {grid["resolution"]}\n'
+        f'origin: [{origin["x"]}, {origin["y"]}, {origin["yaw"]}]\n'
+        'negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n'
+    )
+    archive = io.BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED) as files:
+        files.writestr("warehouse.pgm", image)
+        files.writestr("warehouse.yaml", metadata)
+    return Response(
+        archive.getvalue(), media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="warehouse-map.zip"',
+                 "Cache-Control": "no-store"},
+    )
+
+
+@router.post("/navigation/plan")
+async def navigation_plan(pose: NavigationPose, _: NavigationUser):
+    return await navigation_request("POST", "plan", pose)
+
+
+@router.post("/navigation/initial-pose")
+async def navigation_initial_pose(pose: NavigationPose, _: NavigationUser):
+    return await navigation_request("POST", "initial-pose", pose)
+
+
+@router.post("/navigation/waypoints", status_code=status.HTTP_202_ACCEPTED)
+async def follow_navigation_waypoints(command: WaypointCommand, _: NavigationUser):
+    token = os.environ.get("WMS_NAVIGATION_TOKEN")
+    if not token:
+        raise HTTPException(503, "Waypoint command credentials are unavailable")
+    return await navigation_request(
+        "POST", "waypoints", command, {"Authorization": f"Bearer {token}"})
 
 
 @router.post("/tasks", status_code=status.HTTP_202_ACCEPTED)

@@ -1,0 +1,48 @@
+controller_server:
+  ros__parameters:
+    odom_topic: /odom
+    progress_checker:
+      required_movement_radius: 0.10
+      movement_time_allowance: 10.0
+    general_goal_checker:
+      xy_goal_tolerance: 0.12
+      yaw_goal_tolerance: 0.17
+    FollowPath:
+      debug_trajectory_details: false
+      max_vel_x: 0.12
+      max_speed_xy: 0.12
+      max_vel_theta: 0.9
+      # Small turn commands do not overcome the UNO Q drivetrain's deadband.
+      min_speed_xy: 0.05
+      min_speed_theta: 0.55
+      xy_goal_tolerance: 0.12
+      critics: ["RotateToGoal", "Oscillation", "ObstacleFootprint", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
+      ObstacleFootprint.scale: 1.0
+      # Use finer sampling for the slower UNO Q profile.
+      vx_samples: 12
+      vtheta_samples: 24
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      track_unknown_space: true
+      plugins: ["static_layer", "voxel_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true
+      voxel_layer:
+        publish_voxel_map: false
+        scan:
+          expected_update_rate: 0.35
+
+bt_navigator:
+  ros__parameters:
+    odom_topic: /odom
+
+waypoint_follower:
+  ros__parameters:
+    stop_on_failure: true
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: false

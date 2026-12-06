@@ -139,3 +139,33 @@ export interface WebSocketMessage {
   type: string
   data: Record<string, unknown>
 }
+
+export interface NavigationPose {
+  x: number
+  y: number
+  yaw: number
+}
+
+export interface NavigationGrid {
+  frame: string
+  width: number
+  height: number
+  resolution: number
+  origin: NavigationPose
+  cells: string
+}
+
+export interface NavigationSnapshot {
+  mode: string
+  map: NavigationGrid | null
+  pose: NavigationPose | null
+  odometry: NavigationPose | null
+  trajectory?: Pick<NavigationPose, 'x' | 'y'>[][]
+  planner_ready: boolean
+  can_initialize: boolean
+}
+
+export interface PlannedRoute {
+  frame: string
+  points: Pick<NavigationPose, 'x' | 'y'>[]
+}

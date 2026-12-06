@@ -1,3 +1,5 @@
+import type { NavigationPose, NavigationSnapshot, PlannedRoute } from '../types'
+
 const API_BASE = '/api/v1'
 
 class ApiError extends Error {
@@ -28,6 +30,7 @@ async function request<T>(
   endpoint: string,
   options: RequestInit = {},
   _isRetry = false,
+  read: (response: Response) => Promise<T> = (response) => response.json(),
 ): Promise<T> {
   const token = localStorage.getItem('access_token')
 
@@ -62,7 +65,7 @@ async function request<T>(
         pendingQueue.push({
           resolve: (newToken) => {
             headers['Authorization'] = `Bearer ${newToken}`
-            resolve(request<T>(endpoint, { ...options, headers }, true))
+            resolve(request<T>(endpoint, { ...options, headers }, true, read))
           },
           reject,
         })
@@ -96,7 +99,7 @@ async function request<T>(
 
       // Retry the original request with the new token
       headers['Authorization'] = `Bearer ${tokens.access_token}`
-      return request<T>(endpoint, { ...options, headers }, true)
+      return request<T>(endpoint, { ...options, headers }, true, read)
     } catch (err) {
       processQueue(null, err)
       isRefreshing = false
@@ -113,7 +116,7 @@ async function request<T>(
   }
 
   if (response.status === 204) return {} as T
-  return response.json()
+  return read(response)
 }
 
 export const api = {
@@ -201,6 +204,19 @@ export const api = {
     reslot: () => request<{ status: string; tasks_generated: number }>('/slotting/reslot', { method: 'POST' }),
   },
   robotCommunication: {
+    navigationMap: () => request<NavigationSnapshot>('/robot-communication/navigation/map', { cache: 'no-store' }),
+    exportNavigationMap: () => request<Blob>(
+      '/robot-communication/navigation/map/export', { cache: 'no-store' }, false,
+      (response) => response.blob(),
+    ),
+    planRoute: (pose: NavigationPose) =>
+      request<PlannedRoute>('/robot-communication/navigation/plan', {
+        method: 'POST', body: JSON.stringify(pose),
+      }),
+    setInitialPose: (pose: NavigationPose) =>
+      request<{ status: string }>('/robot-communication/navigation/initial-pose', {
+        method: 'POST', body: JSON.stringify(pose),
+      }),
     submitTask: (data: { task_type?: string; source_location_id: string; destination_location_id: string; priority?: number; robot_id?: string }) =>
       request<{ status: string; task_id: string; message_id: string }>('/robot-communication/tasks', {
         method: 'POST',

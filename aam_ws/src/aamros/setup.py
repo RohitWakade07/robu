@@ -24,7 +24,11 @@ setup(
     },
     entry_points={
         'console_scripts': [
-		    'robot_hardware_node = aamros.robot_hardware_node:main'
+		    'robot_hardware_node = aamros.robot_hardware_node:main',
+            'uno_q_controller = aamros.uno_q_controller:main',
+            'uno_q_scan = aamros.uno_q_scan:main',
+            'uno_q_remote = aamros.uno_q_remote:main',
+            'uno_q_command_mux = aamros.uno_q_command_mux:main',
         ],
     },
 )

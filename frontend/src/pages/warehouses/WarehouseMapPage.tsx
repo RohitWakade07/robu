@@ -4,6 +4,7 @@ import { Map, Upload, CheckCircle2, FileCode, Image as ImageIcon, X } from 'luci
 import { api } from '../../api/client'
 import { Card, LoadingSpinner, Button, Modal, Input } from '../../components/ui'
 import { drawMapToCanvas } from '../../utils/mapRenderer'
+import { LiveNavigationMap } from './LiveNavigationMap'
 
 export function WarehouseMapPage() {
   const queryClient = useQueryClient()
@@ -140,24 +141,26 @@ export function WarehouseMapPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="t-page-title">Spatial SLAM Warehouse Map</h1>
-          <p className="text-xs text-text-secondary">2D occupancy grid maps ingested from ROS2 Cartographer / SLAM</p>
+          <h1 className="t-page-title">Warehouse Map</h1>
+          <p className="text-xs text-text-secondary">Live ROS navigation and stored warehouse maps</p>
         </div>
         <Button icon={<Upload className="h-4 w-4" />} onClick={() => setIsModalOpen(true)}>
           Upload PGM Map
         </Button>
       </div>
 
+      <LiveNavigationMap />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
               <Map className="h-4 w-4 text-cyan" />
-              Active Map Canvas: {mapData?.label || 'Primary Warehouse SLAM Grid'}
+              Stored map · {mapData?.label || 'Warehouse layout'}
             </h3>
             {mapData && (
               <span className="text-xs font-mono text-cyan flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5 text-success" /> Active Synced
+                <CheckCircle2 className="h-3.5 w-3.5 text-success" /> Active in WMS
               </span>
             )}
           </div>
@@ -196,13 +199,9 @@ export function WarehouseMapPage() {
 
             <div className="p-3 rounded-lg bg-bg-secondary border border-border-primary space-y-1">
               <span className="text-text-secondary text-[10px] uppercase font-mono block">Zones Synchronization</span>
-              <span className="font-mono text-success">Auto-Synced from SLAM</span>
+              <span className="font-mono text-success">{mapData?.zones_synced ? 'Synced' : 'Pending'}</span>
             </div>
 
-            <div className="p-3 rounded-lg bg-bg-secondary border border-border-primary space-y-1">
-              <span className="text-text-secondary text-[10px] uppercase font-mono block">Robot Path Constraints</span>
-              <span className="font-mono text-text-primary">No-Go Zones Configured</span>
-            </div>
           </div>
         </Card>
       </div>

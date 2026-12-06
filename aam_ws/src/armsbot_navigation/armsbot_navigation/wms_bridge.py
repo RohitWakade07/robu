@@ -6,6 +6,7 @@ Bridges FastAPI REST HTTP API <--> ROS 2 Topics (/wms/commands, /wms/events, /wm
 
 import json
 import os
+import secrets
 import sys
 import threading
 import time
@@ -36,10 +37,24 @@ except ImportError:
 
 
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
+
+if RCLPY_AVAILABLE:
+    from armsbot_navigation.web_navigation import WebNavigation
+
+
+class MapPose(BaseModel):
+    x: FiniteFloat
+    y: FiniteFloat
+    yaw: FiniteFloat = 0
+
+
+class WaypointCommand(BaseModel):
+    frame: str = Field(min_length=1)
+    waypoints: list[MapPose] = Field(min_length=1, max_length=100)
 
 # Ensure schemas module is importable
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -72,6 +87,7 @@ ros_node: Optional["WMSBridgeNode"] = None
 class WMSBridgeNode(Node):
     def __init__(self):
         super().__init__("wms_bridge")
+        self.navigation = WebNavigation(self) if RCLPY_AVAILABLE else None
 
         # --- ROS 2 Publishers ---
         self.pub_commands = self.create_publisher(String, "/wms/commands", 10)
@@ -280,6 +296,37 @@ def resume_task(task_id: str):
     return ros_node.publish_envelope(envelope)
 
 
+def navigation_bridge():
+    if ros_node is None or ros_node.navigation is None:
+        raise HTTPException(503, "ROS navigation bridge is offline")
+    return ros_node.navigation
+
+
+@app.get("/api/v1/robot-communication/navigation/map")
+def get_navigation_map():
+    return navigation_bridge().map()
+
+
+@app.post("/api/v1/robot-communication/navigation/plan")
+def plan_navigation_route(pose: MapPose):
+    return navigation_bridge().plan(pose)
+
+
+@app.post("/api/v1/robot-communication/navigation/initial-pose")
+def initialize_navigation_pose(pose: MapPose):
+    return navigation_bridge().initialize(pose)
+
+
+@app.post("/api/v1/robot-communication/navigation/waypoints", status_code=202)
+def follow_navigation_waypoints(command: WaypointCommand, authorization: str = Header(default="")):
+    token = os.environ.get("WMS_NAVIGATION_TOKEN")
+    if not token:
+        raise HTTPException(503, "Waypoint commands are disabled")
+    if not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "Invalid waypoint command credentials")
+    return navigation_bridge().follow_waypoints(command.frame, command.waypoints)
+
+
 @app.get("/api/v1/robot-communication/robots")
 def list_robots():
     if ros_node is None:
@@ -403,7 +450,7 @@ def main(args=None):
 
     # Run FastAPI server
     port = int(os.environ.get("WMS_BRIDGE_PORT", "8005"))
-    uvicorn_kwargs = {"host": "0.0.0.0", "port": port}
+    uvicorn_kwargs = {"host": os.environ.get("WMS_BRIDGE_BIND", "0.0.0.0"), "port": port}
     
     import uvicorn
     uvicorn.run(app, **uvicorn_kwargs)
